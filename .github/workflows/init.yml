@@ -452,9 +452,6 @@ jobs:
           cat << 'EOF' > core/src/main/kotlin/com/omnitium/engine/OmnitiumScript.kt
           package com.omnitium.engine
 
-          /**
-           * Executes Omnitium (.omni) scene and behavior scripts against a World.
-           */
           object OmnitiumScript {
               fun execute(
                   script: String,
@@ -1032,4 +1029,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
           git commit -m "init: full Omnitium Game Engine + IDE + Filament + docs" || echo "nothing to commit"
-          git push
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            echo "Push attempt $i failed, retrying..."
+            sleep 2
+          done
