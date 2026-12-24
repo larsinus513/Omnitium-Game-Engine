@@ -1,9 +1,24 @@
 name: Export Omnitium Game Engine
 
 on:
-  push:
-    branches: [ "**" ]
   workflow_dispatch:
+    inputs:
+      app_name:
+        description: "Game / App display name"
+        required: true
+        default: "Omnitium Game Engine"
+      package_name:
+        description: "Android package / application ID"
+        required: true
+        default: "com.omnitium.android"
+      version_name:
+        description: "Version string (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+      version_code:
+        description: "Integer Android versionCode"
+        required: true
+        default: "1"
 
 jobs:
   export-windows:
@@ -18,6 +33,25 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+
+      - name: Apply Windows metadata inputs
+        shell: python3
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          import os, re
+          from pathlib import Path
+
+          app_name = os.environ["APP_NAME"]
+          ver_name = os.environ["VERSION_NAME"]
+
+          launcher = Path("windows/src/main/kotlin/com/omnitium/windows/WindowsLauncher.kt")
+          if launcher.exists():
+              text = launcher.read_text(encoding="utf-8")
+              title = f"{app_name} v{ver_name} (Windows)"
+              text = re.sub(r'setTitle\(".*?"\)', f'setTitle("{title}")', text, count=1)
+              launcher.write_text(text, encoding="utf-8")
 
       - name: Build shaded Windows game & IDE JARs (-T 4 -U)
         run: |
@@ -51,13 +85,16 @@ jobs:
           java -jar omnitium-ide.jar
           pause
           EOF
-          zip -r omnitium-windows-export.zip export-win
+          SAFE_NAME=$(echo "${{ inputs.app_name }}" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')
+          [ -z "$SAFE_NAME" ] && SAFE_NAME="omnitium-windows"
+          zip -r "${SAFE_NAME}-v${{ inputs.version_name }}-windows.zip" export-win
+          echo "WIN_ZIP=${SAFE_NAME}-v${{ inputs.version_name }}-windows.zip" >> "$GITHUB_ENV"
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-export
-          path: omnitium-windows-export.zip
+          path: ${{ env.WIN_ZIP }}
 
   export-android-apk:
     runs-on: ubuntu-latest
@@ -79,6 +116,41 @@ jobs:
         run: |
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Apply Android metadata inputs
+        shell: python3
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          import os, re
+          from pathlib import Path
+          from xml.sax.saxutils import escape
+
+          app_name = escape(os.environ["APP_NAME"])
+          pkg_name = os.environ["PACKAGE_NAME"].strip()
+          ver_name = os.environ["VERSION_NAME"].strip()
+          ver_code = os.environ["VERSION_CODE"].strip()
+
+          strings_xml = Path("android/res/values/strings.xml")
+          if strings_xml.exists():
+              strings_xml.write_text(
+                  f'<?xml version="1.0" encoding="utf-8"?>\n'
+                  f'<resources>\n'
+                  f'    <string name="app_name">{app_name}</string>\n'
+                  f'</resources>\n',
+                  encoding="utf-8"
+              )
+
+          manifest = Path("android/AndroidManifest.xml")
+          if manifest.exists():
+              text = manifest.read_text(encoding="utf-8")
+              text = re.sub(r'package="[^"]*"', f'package="{pkg_name}"', text, count=1)
+              text = re.sub(r'android:versionCode="[^"]*"', f'android:versionCode="{ver_code}"', text, count=1)
+              text = re.sub(r'android:versionName="[^"]*"', f'android:versionName="{ver_name}"', text, count=1)
+              manifest.write_text(text, encoding="utf-8")
 
       - name: Build Maven modules & resolve dependencies (-T 4 -U)
         run: |
@@ -138,11 +210,19 @@ jobs:
             --ks build-apk/debug.keystore \
             --ks-key-pass android \
             --ks-pass android \
-            --out omnitium-android-debug.apk \
+            --out "$APK_NAME" \
             build-apk/aligned.apk
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Set APK filename & upload artifact
+        shell: bash
+        run: |
+          SAFE_NAME=$(echo "${{ inputs.app_name }}" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')
+          [ -z "$SAFE_NAME" ] && SAFE_NAME="omnitium-android"
+          OUT_APK="${SAFE_NAME}-v${{ inputs.version_name }}-debug.apk"
+          mv "$APK_NAME" "$OUT_APK"
+          echo "APK_FILE=$OUT_APK" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: omnitium-android-debug.apk
+          path: ${{ env.APK_FILE }}
