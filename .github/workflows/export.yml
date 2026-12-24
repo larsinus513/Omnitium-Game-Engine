@@ -1,0 +1,137 @@
+name: Export Omnitium Game Engine
+
+on:
+  push:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  export-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 & Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build shaded Windows JAR (-T 4 -U)
+        run: |
+          for i in 1 2 3; do
+            mvn -T 4 -U -pl core,windows -am package -DskipTests && break
+            echo "Maven Windows build attempt $i failed, retrying..."
+            sleep 5
+          done
+
+      - name: Package Windows export zip
+        run: |
+          rm -rf export-win
+          mkdir -p export-win
+          cp windows/target/windows-*-shaded.jar export-win/omnitium-windows.jar
+          if [ -d "windows/filament-native" ]; then
+            cp -r windows/filament-native export-win/filament-native
+          fi
+          cat << 'EOF' > export-win/run-windows.bat
+          @echo off
+          java -Djava.library.path=filament-native -jar omnitium-windows.jar
+          pause
+          EOF
+          zip -r omnitium-windows-export.zip export-win
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-export
+          path: omnitium-windows-export.zip
+
+  export-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 & Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 35 & build-tools 35.0.0
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build Maven modules & resolve dependencies (-T 4 -U)
+        run: |
+          for i in 1 2 3; do
+            mvn -T 4 -U -pl core,android -am package -DskipTests && break
+            echo "Maven Android build attempt $i failed, retrying..."
+            sleep 5
+          done
+          rm -rf build-apk
+          mkdir -p build-apk/deps build-apk/unpacked build-apk/jni build-apk/dex
+          cp core/target/core-*.jar build-apk/deps/
+          cp android/target/android-*.jar build-apk/deps/
+          mvn -U -pl android dependency:copy-dependencies -DoutputDirectory=build-apk/deps -Dmdep.useRepositoryLayout=false
+
+      - name: Assemble & sign debug APK
+        run: |
+          PLATFORM_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+
+          for f in build-apk/deps/*.aar; do
+            [ -e "$f" ] || continue
+            unzip -qo "$f" "jni/*" -d build-apk/unpacked
+          done
+          if [ -d "build-apk/unpacked/jni" ]; then
+            cp -r build-apk/unpacked/jni/* build-apk/jni/
+          fi
+
+          "$BUILD_TOOLS/aapt2" compile --dir android/res -o build-apk/compiled_res.zip
+
+          "$BUILD_TOOLS/aapt2" link \
+            -o build-apk/linked.apk \
+            -I "$PLATFORM_JAR" \
+            --manifest android/AndroidManifest.xml \
+            --min-sdk-version 24 \
+            --target-sdk-version 35 \
+            -R build-apk/compiled_res.zip \
+            --auto-add-overlay
+
+          JARS=$(find build-apk/deps -name "*.jar" ! -name "android-*.jar")
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --output build-apk/dex $JARS
+
+          cp build-apk/linked.apk build-apk/unsigned.apk
+          (cd build-apk/dex && zip -q ../unsigned.apk classes*.dex)
+          if [ -n "$(ls -A build-apk/jni 2>/dev/null)" ]; then
+            (cd build-apk && zip -qr unsigned.apk lib)
+          fi
+
+          "$BUILD_TOOLS/zipalign" -f 4 build-apk/unsigned.apk build-apk/aligned.apk
+          keytool -genkeypair -v \
+            -keystore build-apk/debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build-apk/debug.keystore \
+            --ks-key-pass android \
+            --ks-pass android \
+            --out omnitium-android-debug.apk \
+            build-apk/aligned.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: omnitium-android-debug.apk
