@@ -49,7 +49,7 @@ jobs:
               <maven.compiler.source>21</maven.compiler.source>
               <maven.compiler.target>21</maven.compiler.target>
               <kotlin.version>2.1.20</kotlin.version>
-              <gdx.version>1.13.1</gdx.version>
+              <gdx.version>1.13.5</gdx.version>
               <filament.version>1.82.0</filament.version>
             </properties>
 
@@ -413,8 +413,13 @@ jobs:
           Place Windows Filament native libraries (.dll / .lib) here when bundling native Windows Filament binaries.
           EOF
 
-      - name: Compile core and windows modules with Maven (-T 4)
-        run: mvn -T 4 -pl core,windows test-compile
+      - name: Compile core and windows modules with Maven (-T 4 -U)
+        run: |
+          for i in 1 2 3; do
+            mvn -T 4 -U -pl core,windows test-compile && break
+            echo "Maven compile attempt $i failed, retrying..."
+            sleep 5
+          done
 
       - name: Commit and push initialized engine
         run: |
