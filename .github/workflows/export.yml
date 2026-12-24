@@ -27,18 +27,17 @@ jobs:
             sleep 5
           done
 
-      - name: Package Windows export zip (Game + IDE + Scripts + Docs)
+      - name: Package Windows export zip (Game + IDE + Scripts + Assets + Docs)
         run: |
           rm -rf export-win
           mkdir -p export-win
           cp windows/target/windows-*-shaded.jar export-win/omnitium-windows.jar
           cp ide/target/ide-*-shaded.jar export-win/omnitium-ide.jar
-          if [ -d "windows/filament-native" ]; then
-            cp -r windows/filament-native export-win/filament-native
-          fi
-          if [ -d "scripts" ]; then
-            cp -r scripts export-win/scripts
-          fi
+          for dir in windows/filament-native scripts assets; do
+            if [ -d "$dir" ]; then
+              cp -r "$dir" "export-win/$(basename "$dir")"
+            fi
+          done
           if [ -f "README.md" ]; then
             cp README.md export-win/README.md
           fi
