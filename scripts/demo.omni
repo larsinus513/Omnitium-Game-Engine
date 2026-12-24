@@ -1,0 +1,5 @@
+# Omnitium Engine Demo Script
+spawn Player 0 0 0
+spin Player 45
+spawn Beacon 0 2 -4
+log Omnitium demo scene loaded

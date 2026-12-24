@@ -5,23 +5,29 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.GL20
 
 class OmnitiumGame(
-    private val rendererBridge: RendererBridge? = null
+    private val rendererBridge: RendererBridge? = null,
+    private val initialScript: String? = null
 ) : ApplicationAdapter() {
 
-    private val entities = mutableListOf<GameEntity>()
+    val entitiesByName = linkedMapOf<String, GameEntity>()
     private lateinit var loop: FixedStepLoop
 
     override fun create() {
-        entities.add(GameEntity(id = 1L, name = "Player"))
+        entitiesByName["Player"] = GameEntity(id = 1L, name = "Player", spinYPerSec = 45f)
+        if (!initialScript.isNullOrBlank()) {
+            OmnitiumScript.execute(initialScript, entitiesByName)
+        }
         rendererBridge?.init()
         loop = FixedStepLoop(
             onFixedUpdate = { dt ->
-                entities.firstOrNull()?.let { player ->
-                    player.transform.rotY += 45f * dt
+                entitiesByName.values.forEach { entity ->
+                    if (entity.spinYPerSec != 0f) {
+                        entity.transform.rotY += entity.spinYPerSec * dt
+                    }
                 }
             },
             onFrame = { frameDt ->
-                rendererBridge?.syncEntities(entities)
+                rendererBridge?.syncEntities(entitiesByName.values)
                 rendererBridge?.renderFrame(frameDt)
             }
         )

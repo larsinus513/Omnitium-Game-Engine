@@ -15,7 +15,8 @@ data class Transform(
 data class GameEntity(
     val id: Long,
     val name: String,
-    val transform: Transform = Transform()
+    val transform: Transform = Transform(),
+    var spinYPerSec: Float = 0f
 )
 
 interface RendererBridge {
