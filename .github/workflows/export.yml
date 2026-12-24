@@ -19,25 +19,37 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Build shaded Windows JAR (-T 4 -U)
+      - name: Build shaded Windows game & IDE JARs (-T 4 -U)
         run: |
           for i in 1 2 3; do
-            mvn -T 4 -U -pl core,windows -am package -DskipTests && break
+            mvn -T 4 -U -pl core,ide,windows -am package -DskipTests && break
             echo "Maven Windows build attempt $i failed, retrying..."
             sleep 5
           done
 
-      - name: Package Windows export zip
+      - name: Package Windows export zip (Game + IDE + Scripts + Docs)
         run: |
           rm -rf export-win
           mkdir -p export-win
           cp windows/target/windows-*-shaded.jar export-win/omnitium-windows.jar
+          cp ide/target/ide-*-shaded.jar export-win/omnitium-ide.jar
           if [ -d "windows/filament-native" ]; then
             cp -r windows/filament-native export-win/filament-native
           fi
-          cat << 'EOF' > export-win/run-windows.bat
+          if [ -d "scripts" ]; then
+            cp -r scripts export-win/scripts
+          fi
+          if [ -f "README.md" ]; then
+            cp README.md export-win/README.md
+          fi
+          cat << 'EOF' > export-win/run-game.bat
           @echo off
           java -Djava.library.path=filament-native -jar omnitium-windows.jar
+          pause
+          EOF
+          cat << 'EOF' > export-win/run-ide.bat
+          @echo off
+          java -jar omnitium-ide.jar
           pause
           EOF
           zip -r omnitium-windows-export.zip export-win
