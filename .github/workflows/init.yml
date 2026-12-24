@@ -1,4 +1,4 @@
-name: Init Engine
+name: Init Maven Kotlin Engine
 
 on:
   workflow_dispatch:
@@ -16,44 +16,297 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: maven
 
-      - run: |
-          mkdir -p src/main/kotlin
-          cat << 'EOF' > settings.gradle.kts
-          rootProject.name = "my-game"
+      - name: Scaffold multi-module Maven project (Android + Windows)
+        run: |
+          mkdir -p core/src/main/kotlin/game \
+                   windows/src/main/kotlin/game/windows \
+                   android/src/main/kotlin/game/android \
+                   android/res/values
+
+          cat << 'EOF' > pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+
+            <groupId>com.example.engine</groupId>
+            <artifactId>filament-gdx-engine</artifactId>
+            <version>0.1.0-SNAPSHOT</version>
+            <packaging>pom</packaging>
+
+            <modules>
+              <module>core</module>
+              <module>windows</module>
+              <module>android</module>
+            </modules>
+
+            <properties>
+              <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+              <maven.compiler.source>21</maven.compiler.source>
+              <maven.compiler.target>21</maven.compiler.target>
+              <kotlin.version>2.1.20</kotlin.version>
+              <gdx.version>1.13.1</gdx.version>
+              <filament.version>1.82.0</filament.version>
+            </properties>
+
+            <repositories>
+              <repository>
+                <id>central</id>
+                <url>https://repo1.maven.org/maven2</url>
+              </repository>
+              <repository>
+                <id>google-maven</id>
+                <url>https://maven.google.com</url>
+              </repository>
+            </repositories>
+
+            <pluginRepositories>
+              <pluginRepository>
+                <id>central</id>
+                <url>https://repo1.maven.org/maven2</url>
+              </pluginRepository>
+              <pluginRepository>
+                <id>google-maven</id>
+                <url>https://maven.google.com</url>
+              </pluginRepository>
+            </pluginRepositories>
+
+            <build>
+              <pluginManagement>
+                <plugins>
+                  <plugin>
+                    <groupId>org.jetbrains.kotlin</groupId>
+                    <artifactId>kotlin-maven-plugin</artifactId>
+                    <version>${kotlin.version}</version>
+                    <configuration>
+                      <jvmTarget>21</jvmTarget>
+                    </configuration>
+                    <executions>
+                      <execution>
+                        <id>compile</id>
+                        <phase>compile</phase>
+                        <goals>
+                          <goal>compile</goal>
+                        </goals>
+                      </execution>
+                    </executions>
+                  </plugin>
+                </plugins>
+              </pluginManagement>
+            </build>
+          </project>
           EOF
 
-          cat << 'EOF' > build.gradle.kts
-          plugins {
-              kotlin("jvm") version "2.0.21"
-              application
-          }
+          cat << 'EOF' > core/pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.engine</groupId>
+              <artifactId>filament-gdx-engine</artifactId>
+              <version>0.1.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>core</artifactId>
 
-          repositories {
-              mavenCentral()
-          }
+            <dependencies>
+              <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-stdlib</artifactId>
+                <version>${kotlin.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.badlogicgames.gdx</groupId>
+                <artifactId>gdx</artifactId>
+                <version>${gdx.version}</version>
+              </dependency>
+            </dependencies>
 
-          dependencies {
-              implementation(kotlin("stdlib"))
-          }
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.jetbrains.kotlin</groupId>
+                  <artifactId>kotlin-maven-plugin</artifactId>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          EOF
 
-          application {
-              mainClass.set("MainKt")
+          cat << 'EOF' > windows/pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.engine</groupId>
+              <artifactId>filament-gdx-engine</artifactId>
+              <version>0.1.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>windows</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.engine</groupId>
+                <artifactId>core</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.badlogicgames.gdx</groupId>
+                <artifactId>gdx-backend-lwjgl3</artifactId>
+                <version>${gdx.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.badlogicgames.gdx</groupId>
+                <artifactId>gdx-platform</artifactId>
+                <version>${gdx.version}</version>
+                <classifier>natives-desktop</classifier>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.jetbrains.kotlin</groupId>
+                  <artifactId>kotlin-maven-plugin</artifactId>
+                </plugin>
+                <plugin>
+                  <groupId>org.codehaus.mojo</groupId>
+                  <artifactId>exec-maven-plugin</artifactId>
+                  <version>3.5.0</version>
+                  <configuration>
+                    <mainClass>game.windows.WindowsLauncherKt</mainClass>
+                  </configuration>
+                </plugin>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-shade-plugin</artifactId>
+                  <version>3.6.0</version>
+                  <executions>
+                    <execution>
+                      <phase>package</phase>
+                      <goals>
+                        <goal>shade</goal>
+                      </goals>
+                      <configuration>
+                        <transformers>
+                          <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                            <mainClass>game.windows.WindowsLauncherKt</mainClass>
+                          </transformer>
+                        </transformers>
+                      </configuration>
+                    </execution>
+                  </executions>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          EOF
+
+          cat << 'EOF' > android/pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.example.engine</groupId>
+              <artifactId>filament-gdx-engine</artifactId>
+              <version>0.1.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>android</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.example.engine</groupId>
+                <artifactId>core</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.badlogicgames.gdx</groupId>
+                <artifactId>gdx-backend-android</artifactId>
+                <version>${gdx.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.google.android.filament</groupId>
+                <artifactId>filament-android</artifactId>
+                <version>${filament.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>com.google.android.filament</groupId>
+                <artifactId>filament-utils-android</artifactId>
+                <version>${filament.version}</version>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.jetbrains.kotlin</groupId>
+                  <artifactId>kotlin-maven-plugin</artifactId>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          EOF
+
+          cat << 'EOF' > core/src/main/kotlin/game/EngineGame.kt
+          package game
+
+          import com.badlogic.gdx.ApplicationAdapter
+          import com.badlogic.gdx.Gdx
+          import com.badlogic.gdx.graphics.GL20
+
+          class EngineGame : ApplicationAdapter() {
+              override fun render() {
+                  Gdx.gl.glClearColor(0.08f, 0.10f, 0.14f, 1f)
+                  Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT)
+              }
           }
           EOF
 
-          cat << 'EOF' > src/main/kotlin/Main.kt
+          cat << 'EOF' > windows/src/main/kotlin/game/windows/WindowsLauncher.kt
+          package game.windows
+
+          import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
+          import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
+          import game.EngineGame
+
           fun main() {
-              println("Game engine is alive!")
+              val config = Lwjgl3ApplicationConfiguration().apply {
+                  setTitle("Filament + libGDX (Windows)")
+                  setWindowedMode(1280, 720)
+              }
+              Lwjgl3Application(EngineGame(), config)
           }
           EOF
 
-          gradle wrapper --gradle-version 8.10.2
-          ./gradlew build
+          cat << 'EOF' > android/src/main/kotlin/game/android/AndroidLauncher.kt
+          package game.android
 
-      - run: |
+          import com.badlogic.gdx.backends.android.AndroidApplication
+          import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
+          import com.google.android.filament.Filament
+          import game.EngineGame
+
+          class AndroidLauncher : AndroidApplication() {
+              override fun onCreate(savedInstanceState: android.os.Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  Filament.init()
+                  val config = AndroidApplicationConfiguration()
+                  initialize(EngineGame(), config)
+              }
+          }
+          EOF
+
+      - name: Fast Maven dependency warm & compile check
+        run: mvn -T 4 -pl core,windows test-compile
+
+      - name: Commit Maven project
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
-          git commit -m "init project" || echo "nothing to commit"
+          git commit -m "init maven kotlin engine (windows + android)" || echo "nothing to commit"
           git push
