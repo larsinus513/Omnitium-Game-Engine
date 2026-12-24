@@ -2,6 +2,7 @@ package com.omnitium.engine
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.graphics.GL20
 
 class OmnitiumGame(
@@ -9,28 +10,48 @@ class OmnitiumGame(
     private val initialScript: String? = null
 ) : ApplicationAdapter() {
 
-    val entitiesByName = linkedMapOf<String, GameEntity>()
+    val world = World()
+    val input = InputState()
     private lateinit var loop: FixedStepLoop
 
     override fun create() {
-        entitiesByName["Player"] = GameEntity(id = 1L, name = "Player", spinYPerSec = 45f)
+        world.spawn("Player", 0f, 0f, 0f).apply {
+            velocity.spinYPerSec = 45f
+        }
         if (!initialScript.isNullOrBlank()) {
-            OmnitiumScript.execute(initialScript, entitiesByName)
+            OmnitiumScript.execute(initialScript, world)
         }
         rendererBridge?.init()
         loop = FixedStepLoop(
             onFixedUpdate = { dt ->
-                entitiesByName.values.forEach { entity ->
-                    if (entity.spinYPerSec != 0f) {
-                        entity.transform.rotY += entity.spinYPerSec * dt
-                    }
+                pollInput()
+                world.entities["Player"]?.let { player ->
+                    val speed = 4f
+                    player.transform.posX += input.moveX * speed * dt
+                    player.transform.posZ += input.moveZ * speed * dt
                 }
+                world.stepPhysics(dt)
             },
             onFrame = { frameDt ->
-                rendererBridge?.syncEntities(entitiesByName.values)
+                rendererBridge?.syncEntities(world.entities.values)
                 rendererBridge?.renderFrame(frameDt)
             }
         )
+    }
+
+    private fun pollInput() {
+        val gdxInput = Gdx.input ?: return
+        var mx = 0f
+        var mz = 0f
+        if (gdxInput.isKeyPressed(Input.Keys.A) || gdxInput.isKeyPressed(Input.Keys.LEFT)) mx -= 1f
+        if (gdxInput.isKeyPressed(Input.Keys.D) || gdxInput.isKeyPressed(Input.Keys.RIGHT)) mx += 1f
+        if (gdxInput.isKeyPressed(Input.Keys.W) || gdxInput.isKeyPressed(Input.Keys.UP)) mz -= 1f
+        if (gdxInput.isKeyPressed(Input.Keys.S) || gdxInput.isKeyPressed(Input.Keys.DOWN)) mz += 1f
+        input.moveX = mx
+        input.moveZ = mz
+        input.pointerDown = gdxInput.isTouched
+        input.pointerX = gdxInput.x.toFloat()
+        input.pointerY = gdxInput.y.toFloat()
     }
 
     override fun render() {

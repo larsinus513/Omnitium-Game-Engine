@@ -1,8 +1,8 @@
 package com.omnitium.ide
 
 import com.omnitium.engine.FixedStepLoop
-import com.omnitium.engine.GameEntity
 import com.omnitium.engine.OmnitiumScript
+import com.omnitium.engine.World
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Font
@@ -19,12 +19,12 @@ import javax.swing.Timer
 
 fun main(args: Array<String>) {
     SwingUtilities.invokeLater {
-        val frame = JFrame("Omnitium Engine IDE")
+        val frame = JFrame("Omnitium Game Engine IDE")
         frame.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
-        frame.setSize(1024, 680)
+        frame.setSize(1120, 720)
         frame.layout = BorderLayout()
 
-        val entities = linkedMapOf<String, GameEntity>()
+        val world = World()
         val consoleArea = JTextArea().apply {
             isEditable = false
             font = Font(Font.MONOSPACED, Font.PLAIN, 13)
@@ -43,8 +43,9 @@ fun main(args: Array<String>) {
             spawn Player 0 0 0
             spin Player 60
             spawn Drone 3 1.5 -2
-            pos Drone 3 2.0 -2
-            log Omnitium IDE initialized
+            vel Drone 0 0.5 0
+            mesh Drone assets/drone.glb
+            log Omnitium IDE ready
             """.trimIndent()
         }
 
@@ -54,22 +55,18 @@ fun main(args: Array<String>) {
 
         var running = false
         val loop = FixedStepLoop(
-            onFixedUpdate = { dt ->
-                entities.values.forEach { e ->
-                    if (e.spinYPerSec != 0f) {
-                        e.transform.rotY = (e.transform.rotY + e.spinYPerSec * dt) % 360f
-                    }
-                }
-            },
+            onFixedUpdate = { dt -> world.stepPhysics(dt) },
             onFrame = {
-                val text = buildString {
-                    appendLine("Entities (${entities.size}):")
-                    entities.values.forEach { e ->
+                inspectorArea.text = buildString {
+                    appendLine("Entities (${world.entities.size}) | Assets (${world.assets.size}):")
+                    for (e in world.entities.values) {
                         val t = e.transform
-                        appendLine(" - ${e.name} [id=${e.id}] pos=(${"%.2f".format(t.posX)}, ${"%.2f".format(t.posY)}, ${"%.2f".format(t.posZ)}) rotY=${"%.1f".format(t.rotY)} deg")
+                        appendLine(
+                            " - ${e.name} [id=${e.id}] pos=(${"%.2f".format(t.posX)}, ${"%.2f".format(t.posY)}, ${"%.2f".format(t.posZ)}) " +
+                                "rotY=${"%.1f".format(t.rotY)} mesh=${e.meshAsset ?: "none"}"
+                        )
                     }
                 }
-                inspectorArea.text = text
             }
         )
 
@@ -80,13 +77,21 @@ fun main(args: Array<String>) {
         }
         simTimer.start()
 
-        val runBtn = JButton("Run Script").apply {
+        val runBtn = JButton("Run").apply {
             addActionListener {
-                entities.clear()
+                world.clear()
                 val logs = mutableListOf<String>()
-                OmnitiumScript.execute(editorArea.text, entities, logs)
+                OmnitiumScript.execute(editorArea.text, world, logs)
                 consoleArea.text = logs.joinToString("\n")
                 running = true
+                loop.tick(0f)
+            }
+        }
+
+        val stepBtn = JButton("Step 1 Frame").apply {
+            addActionListener {
+                running = false
+                loop.tick(1f / 60f)
             }
         }
 
@@ -105,6 +110,7 @@ fun main(args: Array<String>) {
         val topBar = JPanel(FlowLayout(FlowLayout.LEFT)).apply {
             add(JLabel("Omnitium IDE"))
             add(runBtn)
+            add(stepBtn)
             add(pauseBtn)
             add(saveBtn)
         }
