@@ -19,13 +19,15 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Scaffold full Omnitium Game Engine (Windows + Android + Core)
+      - name: Scaffold full Omnitium Game Engine + IDE + Docs
         run: |
           mkdir -p core/src/main/kotlin/com/omnitium/engine \
+                   ide/src/main/kotlin/com/omnitium/ide \
                    windows/src/main/kotlin/com/omnitium/windows \
                    windows/filament-native \
                    android/src/main/kotlin/com/omnitium/android \
-                   android/res/values
+                   android/res/values \
+                   scripts
 
           cat << 'EOF' > pom.xml
           <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -40,6 +42,7 @@ jobs:
 
             <modules>
               <module>core</module>
+              <module>ide</module>
               <module>windows</module>
               <module>android</module>
             </modules>
@@ -49,7 +52,7 @@ jobs:
               <maven.compiler.source>21</maven.compiler.source>
               <maven.compiler.target>21</maven.compiler.target>
               <kotlin.version>2.1.20</kotlin.version>
-              <gdx.version>1.13.5</gdx.version>
+              <gdx.version>1.13.1</gdx.version>
               <filament.version>1.82.0</filament.version>
             </properties>
 
@@ -131,6 +134,62 @@ jobs:
                 <plugin>
                   <groupId>org.jetbrains.kotlin</groupId>
                   <artifactId>kotlin-maven-plugin</artifactId>
+                </plugin>
+              </plugins>
+            </build>
+          </project>
+          EOF
+
+          cat << 'EOF' > ide/pom.xml
+          <project xmlns="http://maven.apache.org/POM/4.0.0"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <parent>
+              <groupId>com.omnitium.engine</groupId>
+              <artifactId>omnitium-game-engine</artifactId>
+              <version>0.1.0-SNAPSHOT</version>
+            </parent>
+            <artifactId>ide</artifactId>
+
+            <dependencies>
+              <dependency>
+                <groupId>com.omnitium.engine</groupId>
+                <artifactId>core</artifactId>
+                <version>${project.version}</version>
+              </dependency>
+              <dependency>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-stdlib</artifactId>
+                <version>${kotlin.version}</version>
+              </dependency>
+            </dependencies>
+
+            <build>
+              <plugins>
+                <plugin>
+                  <groupId>org.jetbrains.kotlin</groupId>
+                  <artifactId>kotlin-maven-plugin</artifactId>
+                </plugin>
+                <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-shade-plugin</artifactId>
+                  <version>3.6.0</version>
+                  <executions>
+                    <execution>
+                      <phase>package</phase>
+                      <goals>
+                        <goal>shade</goal>
+                      </goals>
+                      <configuration>
+                        <transformers>
+                          <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                            <mainClass>com.omnitium.ide.IdeMainKt</mainClass>
+                          </transformer>
+                        </transformers>
+                      </configuration>
+                    </execution>
+                  </executions>
                 </plugin>
               </plugins>
             </build>
@@ -301,7 +360,8 @@ jobs:
           data class GameEntity(
               val id: Long,
               val name: String,
-              val transform: Transform = Transform()
+              val transform: Transform = Transform(),
+              var spinYPerSec: Float = 0f
           )
 
           interface RendererBridge {
@@ -330,6 +390,89 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > core/src/main/kotlin/com/omnitium/engine/OmnitiumScript.kt
+          package com.omnitium.engine
+
+          /**
+           * Executes Omnitium (.omni) scene/entity syntax against a mutable entity map.
+           * Supported commands:
+           *   spawn <Name> <x> <y> <z>
+           *   pos <Name> <x> <y> <z>
+           *   rot <Name> <rx> <ry> <rz>
+           *   scale <Name> <sx> <sy> <sz>
+           *   spin <Name> <degPerSecY>
+           *   log <message>
+           */
+          object OmnitiumScript {
+              fun execute(
+                  script: String,
+                  entities: MutableMap<String, GameEntity>,
+                  logs: MutableList<String> = mutableListOf()
+              ): List<String> {
+                  var nextId = (entities.values.maxOfOrNull { it.id } ?: 0L) + 1L
+                  script.lineSequence()
+                      .map { it.trim() }
+                      .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
+                      .forEach { line ->
+                          val parts = line.split(Regex("\\s+"))
+                          when (parts[0].lowercase()) {
+                              "spawn" -> {
+                                  val name = parts.getOrElse(1) { "Entity_$nextId" }
+                                  val x = parts.getOrNull(2)?.toFloatOrNull() ?: 0f
+                                  val y = parts.getOrNull(3)?.toFloatOrNull() ?: 0f
+                                  val z = parts.getOrNull(4)?.toFloatOrNull() ?: 0f
+                                  val entity = GameEntity(
+                                      id = nextId++,
+                                      name = name,
+                                      transform = Transform(posX = x, posY = y, posZ = z)
+                                  )
+                                  entities[name] = entity
+                                  logs += "Spawned '$name' at ($x, $y, $z)"
+                              }
+                              "pos" -> {
+                                  val name = parts.getOrNull(1) ?: return@forEach
+                                  val e = entities.getOrPut(name) { GameEntity(nextId++, name) }
+                                  e.transform.posX = parts.getOrNull(2)?.toFloatOrNull() ?: e.transform.posX
+                                  e.transform.posY = parts.getOrNull(3)?.toFloatOrNull() ?: e.transform.posY
+                                  e.transform.posZ = parts.getOrNull(4)?.toFloatOrNull() ?: e.transform.posZ
+                                  logs += "Moved '$name' -> (${e.transform.posX}, ${e.transform.posY}, ${e.transform.posZ})"
+                              }
+                              "rot" -> {
+                                  val name = parts.getOrNull(1) ?: return@forEach
+                                  val e = entities.getOrPut(name) { GameEntity(nextId++, name) }
+                                  e.transform.rotX = parts.getOrNull(2)?.toFloatOrNull() ?: e.transform.rotX
+                                  e.transform.rotY = parts.getOrNull(3)?.toFloatOrNull() ?: e.transform.rotY
+                                  e.transform.rotZ = parts.getOrNull(4)?.toFloatOrNull() ?: e.transform.rotZ
+                                  logs += "Rotated '$name' -> (${e.transform.rotX}, ${e.transform.rotY}, ${e.transform.rotZ})"
+                              }
+                              "scale" -> {
+                                  val name = parts.getOrNull(1) ?: return@forEach
+                                  val e = entities.getOrPut(name) { GameEntity(nextId++, name) }
+                                  e.transform.scaleX = parts.getOrNull(2)?.toFloatOrNull() ?: e.transform.scaleX
+                                  e.transform.scaleY = parts.getOrNull(3)?.toFloatOrNull() ?: e.transform.scaleY
+                                  e.transform.scaleZ = parts.getOrNull(4)?.toFloatOrNull() ?: e.transform.scaleZ
+                                  logs += "Scaled '$name' -> (${e.transform.scaleX}, ${e.transform.scaleY}, ${e.transform.scaleZ})"
+                              }
+                              "spin" -> {
+                                  val name = parts.getOrNull(1) ?: return@forEach
+                                  val e = entities.getOrPut(name) { GameEntity(nextId++, name) }
+                                  e.spinYPerSec = parts.getOrNull(2)?.toFloatOrNull() ?: 45f
+                                  logs += "Set spin '$name' = ${e.spinYPerSec} deg/s"
+                              }
+                              "log" -> {
+                                  val msg = line.removePrefix(parts[0]).trim()
+                                  logs += "[SCRIPT] $msg"
+                              }
+                              else -> {
+                                  logs += "[WARN] Unknown command: $line"
+                              }
+                          }
+                      }
+                  return logs
+              }
+          }
+          EOF
+
           cat << 'EOF' > core/src/main/kotlin/com/omnitium/engine/OmnitiumGame.kt
           package com.omnitium.engine
 
@@ -338,23 +481,29 @@ jobs:
           import com.badlogic.gdx.graphics.GL20
 
           class OmnitiumGame(
-              private val rendererBridge: RendererBridge? = null
+              private val rendererBridge: RendererBridge? = null,
+              private val initialScript: String? = null
           ) : ApplicationAdapter() {
 
-              private val entities = mutableListOf<GameEntity>()
+              val entitiesByName = linkedMapOf<String, GameEntity>()
               private lateinit var loop: FixedStepLoop
 
               override fun create() {
-                  entities.add(GameEntity(id = 1L, name = "Player"))
+                  entitiesByName["Player"] = GameEntity(id = 1L, name = "Player", spinYPerSec = 45f)
+                  if (!initialScript.isNullOrBlank()) {
+                      OmnitiumScript.execute(initialScript, entitiesByName)
+                  }
                   rendererBridge?.init()
                   loop = FixedStepLoop(
                       onFixedUpdate = { dt ->
-                          entities.firstOrNull()?.let { player ->
-                              player.transform.rotY += 45f * dt
+                          entitiesByName.values.forEach { entity ->
+                              if (entity.spinYPerSec != 0f) {
+                                  entity.transform.rotY += entity.spinYPerSec * dt
+                              }
                           }
                       },
                       onFrame = { frameDt ->
-                          rendererBridge?.syncEntities(entities)
+                          rendererBridge?.syncEntities(entitiesByName.values)
                           rendererBridge?.renderFrame(frameDt)
                       }
                   )
@@ -374,19 +523,222 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > ide/src/main/kotlin/com/omnitium/ide/IdeMain.kt
+          package com.omnitium.ide
+
+          import com.omnitium.engine.FixedStepLoop
+          import com.omnitium.engine.GameEntity
+          import com.omnitium.engine.OmnitiumScript
+          import java.awt.BorderLayout
+          import java.awt.FlowLayout
+          import java.awt.Font
+          import java.io.File
+          import javax.swing.JButton
+          import javax.swing.JFrame
+          import javax.swing.JLabel
+          import javax.swing.JPanel
+          import javax.swing.JScrollPane
+          import javax.swing.JSplitPane
+          import javax.swing.JTextArea
+          import javax.swing.SwingUtilities
+          import javax.swing.Timer
+
+          fun main(args: Array<String>) {
+              SwingUtilities.invokeLater {
+                  val frame = JFrame("Omnitium Engine IDE")
+                  frame.defaultCloseOperation = JFrame.EXIT_ON_CLOSE
+                  frame.setSize(1024, 680)
+                  frame.layout = BorderLayout()
+
+                  val entities = linkedMapOf<String, GameEntity>()
+                  val consoleArea = JTextArea().apply {
+                      isEditable = false
+                      font = Font(Font.MONOSPACED, Font.PLAIN, 13)
+                  }
+                  val inspectorArea = JTextArea().apply {
+                      isEditable = false
+                      font = Font(Font.MONOSPACED, Font.PLAIN, 13)
+                  }
+
+                  val sampleFile = File("scripts/demo.omni")
+                  val defaultScript = if (sampleFile.exists()) {
+                      sampleFile.readText()
+                  } else {
+                      """
+                      # Omnitium Scene Script (.omni)
+                      spawn Player 0 0 0
+                      spin Player 60
+                      spawn Drone 3 1.5 -2
+                      pos Drone 3 2.0 -2
+                      log Omnitium IDE initialized
+                      """.trimIndent()
+                  }
+
+                  val editorArea = JTextArea(defaultScript).apply {
+                      font = Font(Font.MONOSPACED, Font.PLAIN, 14)
+                  }
+
+                  var running = false
+                  val loop = FixedStepLoop(
+                      onFixedUpdate = { dt ->
+                          entities.values.forEach { e ->
+                              if (e.spinYPerSec != 0f) {
+                                  e.transform.rotY = (e.transform.rotY + e.spinYPerSec * dt) % 360f
+                              }
+                          }
+                      },
+                      onFrame = {
+                          val text = buildString {
+                              appendLine("Entities (${entities.size}):")
+                              entities.values.forEach { e ->
+                                  val t = e.transform
+                                  appendLine(" - ${e.name} [id=${e.id}] pos=(${"%.2f".format(t.posX)}, ${"%.2f".format(t.posY)}, ${"%.2f".format(t.posZ)}) rotY=${"%.1f".format(t.rotY)} deg")
+                              }
+                          }
+                          inspectorArea.text = text
+                      }
+                  )
+
+                  val simTimer = Timer(16) {
+                      if (running) {
+                          loop.tick(1f / 60f)
+                      }
+                  }
+                  simTimer.start()
+
+                  val runBtn = JButton("Run Script").apply {
+                      addActionListener {
+                          entities.clear()
+                          val logs = mutableListOf<String>()
+                          OmnitiumScript.execute(editorArea.text, entities, logs)
+                          consoleArea.text = logs.joinToString("\n")
+                          running = true
+                      }
+                  }
+
+                  val pauseBtn = JButton("Pause / Resume").apply {
+                      addActionListener { running = !running }
+                  }
+
+                  val saveBtn = JButton("Save scripts/demo.omni").apply {
+                      addActionListener {
+                          sampleFile.parentFile?.mkdirs()
+                          sampleFile.writeText(editorArea.text)
+                          consoleArea.append("\nSaved ${sampleFile.path}")
+                      }
+                  }
+
+                  val topBar = JPanel(FlowLayout(FlowLayout.LEFT)).apply {
+                      add(JLabel("Omnitium IDE"))
+                      add(runBtn)
+                      add(pauseBtn)
+                      add(saveBtn)
+                  }
+
+                  val rightSplit = JSplitPane(
+                      JSplitPane.VERTICAL_SPLIT,
+                      JScrollPane(inspectorArea),
+                      JScrollPane(consoleArea)
+                  ).apply { resizeWeight = 0.5 }
+
+                  val mainSplit = JSplitPane(
+                      JSplitPane.HORIZONTAL_SPLIT,
+                      JScrollPane(editorArea),
+                      rightSplit
+                  ).apply { resizeWeight = 0.6 }
+
+                  frame.add(topBar, BorderLayout.NORTH)
+                  frame.add(mainSplit, BorderLayout.CENTER)
+                  frame.setLocationRelativeTo(null)
+                  frame.isVisible = true
+              }
+          }
+          EOF
+
           cat << 'EOF' > windows/src/main/kotlin/com/omnitium/windows/WindowsLauncher.kt
           package com.omnitium.windows
 
           import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
           import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
           import com.omnitium.engine.OmnitiumGame
+          import com.omnitium.ide.main as launchIde
+          import java.io.File
 
-          fun main() {
+          fun main(args: Array<String>) {
+              if (args.contains("--ide")) {
+                  launchIde(args)
+                  return
+              }
+              val scriptFile = File("scripts/demo.omni")
+              val scriptText = if (scriptFile.exists()) scriptFile.readText() else null
               val config = Lwjgl3ApplicationConfiguration().apply {
                   setTitle("Omnitium Game Engine (Windows)")
                   setWindowedMode(1280, 720)
               }
-              Lwjgl3Application(OmnitiumGame(), config)
+              Lwjgl3Application(OmnitiumGame(initialScript = scriptText), config)
+          }
+          EOF
+
+          cat << 'EOF' > android/src/main/kotlin/com/omnitium/android/FilamentRendererBridge.kt
+          package com.omnitium.android
+
+          import com.google.android.filament.Camera
+          import com.google.android.filament.Engine
+          import com.google.android.filament.EntityManager
+          import com.google.android.filament.Renderer
+          import com.google.android.filament.Scene
+          import com.google.android.filament.View
+          import com.omnitium.engine.GameEntity
+          import com.omnitium.engine.RendererBridge
+
+          class FilamentRendererBridge : RendererBridge {
+              private var engine: Engine? = null
+              private var renderer: Renderer? = null
+              private var scene: Scene? = null
+              private var view: View? = null
+              private var camera: Camera? = null
+
+              override fun init() {
+                  val createdEngine = Engine.create()
+                  val createdRenderer = createdEngine.createRenderer()
+                  val createdScene = createdEngine.createScene()
+                  val createdView = createdEngine.createView().apply {
+                      scene = createdScene
+                  }
+                  val cameraEntity = EntityManager.get().create()
+                  val createdCamera = createdEngine.createCamera(cameraEntity).apply {
+                      setProjection(45.0, 16.0 / 9.0, 0.1, 100.0, Camera.Fov.VERTICAL)
+                      lookAt(0.0, 2.0, 6.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+                  }
+                  createdView.camera = createdCamera
+
+                  engine = createdEngine
+                  renderer = createdRenderer
+                  scene = createdScene
+                  view = createdView
+                  camera = createdCamera
+              }
+
+              override fun syncEntities(entities: Collection<GameEntity>) {
+                  // Hook TransformManager updates here once Filament mesh entities are spawned
+              }
+
+              override fun renderFrame(deltaSeconds: Float) {
+                  // SwapChain rendering attaches to an Android SurfaceView/TextureView swapChain
+              }
+
+              override fun dispose() {
+                  view?.let { engine?.destroyView(it) }
+                  scene?.let { engine?.destroyScene(it) }
+                  renderer?.let { engine?.destroyRenderer(it) }
+                  camera?.let { engine?.destroyCameraComponent(it.entity) }
+                  engine?.destroy()
+                  engine = null
+                  renderer = null
+                  scene = null
+                  view = null
+                  camera = null
+              }
           }
           EOF
 
@@ -400,23 +752,62 @@ jobs:
           import com.omnitium.engine.OmnitiumGame
 
           class AndroidLauncher : AndroidApplication() {
+              private val filamentBridge = FilamentRendererBridge()
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   Filament.init()
                   val config = AndroidApplicationConfiguration()
-                  initialize(OmnitiumGame(), config)
+                  initialize(OmnitiumGame(rendererBridge = filamentBridge), config)
               }
           }
+          EOF
+
+          cat << 'EOF' > scripts/demo.omni
+          # Omnitium Engine Demo Script
+          spawn Player 0 0 0
+          spin Player 45
+          spawn Beacon 0 2 -4
+          log Omnitium demo scene loaded
           EOF
 
           cat << 'EOF' > windows/filament-native/README.txt
           Place Windows Filament native libraries (.dll / .lib) here when bundling native Windows Filament binaries.
           EOF
 
-      - name: Compile core and windows modules with Maven (-T 4 -U)
+          cat << 'EOF' > README.md
+          # Omnitium Game Engine
+
+          Multi-module Kotlin game engine built with **Maven** (Google Maven + Maven Central), **libGDX** (`1.13.1`), and **Filament** (`1.82.0`) targeting **Windows** and **Android**, complete with a built-in **Omnitium IDE** and `.omni` script syntax.
+
+          ## Modules
+          - `core`: Fixed-timestep simulation loop (`FixedStepLoop`), `Transform`, `GameEntity`, `RendererBridge`, `OmnitiumScript`, and `OmnitiumGame`.
+          - `ide`: Desktop scene/script editor (`com.omnitium.ide.IdeMainKt`) with live entity inspector and script runner.
+          - `windows`: LWJGL3 desktop launcher (`com.omnitium.windows.WindowsLauncherKt`), supporting `--ide` to open the IDE directly.
+          - `android`: Android launcher (`AndroidLauncher`) + `FilamentRendererBridge` using `filament-android`, `filament-utils-android`, and `gltfio-android`.
+
+          ## Omnitium Script Syntax (`.omni`)
+          Comments start with `#` or `//`. Blank lines are ignored.
+
+          | Command | Syntax | Example | Description |
+          | --- | --- | --- | --- |
+          | `spawn` | `spawn <Name> [x y z]` | `spawn Player 0 1 0` | Creates a named entity at `(x, y, z)` (defaults to `0 0 0`). |
+          | `pos` | `pos <Name> <x> <y> <z>` | `pos Player 2 0 -3` | Sets world position of `<Name>`. |
+          | `rot` | `rot <Name> <rx> <ry> <rz>` | `rot Player 0 90 0` | Sets Euler rotation angles in degrees. |
+          | `scale` | `scale <Name> <sx> <sy> <sz>` | `scale Player 1 2 1` | Sets scale factors along X, Y, and Z. |
+          | `spin` | `spin <Name> <degPerSecY>` | `spin Player 45` | Continuously rotates `<Name>` around Y each fixed step. |
+          | `log` | `log <message>` | `log Scene ready` | Prints a message to the IDE console / script log list. |
+
+          ## Running Locally with Maven
+          - Compile all modules: `mvn -T 4 -U test-compile`
+          - Run IDE: `mvn -pl ide package && java -jar ide/target/ide-0.1.0-SNAPSHOT-shaded.jar`
+          - Run Windows game: `mvn -pl windows package && java -jar windows/target/windows-0.1.0-SNAPSHOT-shaded.jar`
+          EOF
+
+      - name: Compile core, ide, and windows modules with Maven (-T 4 -U)
         run: |
           for i in 1 2 3; do
-            mvn -T 4 -U -pl core,windows test-compile && break
+            mvn -T 4 -U -pl core,ide,windows -am test-compile && break
             echo "Maven compile attempt $i failed, retrying..."
             sleep 5
           done
@@ -426,5 +817,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
-          git commit -m "init: full Omnitium Game Engine (core + windows + android)" || echo "nothing to commit"
+          git commit -m "init: full Omnitium Engine + IDE + Filament bridge + docs" || echo "nothing to commit"
           git push
